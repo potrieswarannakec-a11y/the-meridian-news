@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Article — The Meridian</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header>
+    <div class="utility-bar">
+      <div class="container utility-bar__inner">
+        <div class="utility-bar__left">
+          <a href="/" class="utility-link">&larr; All News</a>
+          <span class="reader-pill">Open Reader Access</span>
+        </div>
+        <div class="utility-bar__right">
+          <a href="/login" class="utility-link">Access Portal</a>
+          <a href="/admin/login" class="utility-link utility-link--admin" id="admin-nav-link">
+            <span id="admin-nav-label">Admin Login</span>
+          </a>
+        </div>
+      </div>
+    </div>
+
+    <div class="masthead" style="padding: 16px 0;">
+      <div class="container">
+        <a href="/"><h1 class="masthead__title" style="font-size: 2rem;">The <span>Meridian</span></h1></a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <div class="container">
+      <div class="article-layout">
+        <a href="/" class="back-link">&larr; Back to Front Page</a>
+        <div id="article-container">
+          <div class="empty-state"><h3>Loading story…</h3></div>
+        </div>
+
+        <section class="comments-section" id="comments" hidden>
+          <div class="comments-header">
+            <h2>Reader Discussion (<span id="comment-count">0</span>)</h2>
+            <span class="reader-pill">No login required</span>
+          </div>
+
+          <div class="comment-form-card">
+            <h3>Leave a Comment</h3>
+            <p class="comment-form-card__note">Clients can comment freely without creating an account or signing in.</p>
+            <div class="alert alert-error" id="comment-error" role="alert"></div>
+            <form id="comment-form">
+              <div class="form-group">
+                <label for="reader-name">Your Name</label>
+                <input type="text" id="reader-name" class="form-control" maxlength="60" placeholder="e.g., Alex Morgan (optional — defaults to Guest Reader)" />
+              </div>
+              <div class="form-group">
+                <label for="comment-body">Comment</label>
+                <textarea id="comment-body" class="form-control" maxlength="1500" placeholder="Share your perspective on this story…" required></textarea>
+              </div>
+              <button type="submit" class="btn btn-primary" id="comment-submit">Post Comment</button>
+            </form>
+          </div>
+
+          <div class="comment-list" id="comment-list"></div>
+        </section>
+
+        <section class="related-section" id="related-section" hidden>
+          <div class="section-heading">
+            <h2>More from The Meridian</h2>
+          </div>
+          <div class="related-grid" id="related-grid"></div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container site-footer__inner">
+      <div>
+        <div class="site-footer__brand">The Meridian</div>
+        <div>Unrestricted news reading and open reader discussions.</div>
+      </div>
+      <div class="site-footer__links">
+        <a href="/">Latest News</a>
+        <a href="/login">Client / Admin Portal</a>
+        <a href="/admin/login">Admin Login</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="/js/api.js"></script>
+  <script src="/js/article.js"></script>
+</body>
+</html>

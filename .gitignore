@@ -1,0 +1,18 @@
+# Local SQLite database (auto-created and seeded on first startup)
+data/*.db
+data/*.db-wal
+data/*.db-shm
+
+# Environment variables / secrets
+.env
+.env.local
+
+# Uploaded runtime photos (keep bundled editorial sample images)
+uploads/*
+!uploads/sample-*.jpg
+
+# Logs and OS files
+*.log
+.DS_Store
+Thumbs.db
+node_modules/

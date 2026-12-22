@@ -1,0 +1,12 @@
+{
+  "name": "the-meridian-news",
+  "version": "1.0.0",
+  "description": "Independent news website with separate admin login, photo uploads, and unrestricted reader commenting",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  }
+}
