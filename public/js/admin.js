@@ -96,8 +96,10 @@
       showAlert(articleError, 'Please choose an image file (PNG, JPEG, WebP, or GIF).');
       return;
     }
-    if (file.size > 10 * 1024 * 1024) {
-      showAlert(articleError, 'Image file must be 10 MB or smaller.');
+    if (file.size > 4 * 1024 * 1024) {
+      const msg = 'Image file must be 4 MB or smaller.';
+      showAlert(articleError, msg);
+      showToast(msg);
       return;
     }
     hideAlert(articleError);
@@ -116,6 +118,7 @@
       }
       showPhotoPreview(imageUrlHidden.value);
       showAlert(articleError, err.message);
+      showToast(err.message);
     }
   }
 
@@ -401,6 +404,7 @@
         return;
       }
       showAlert(articleError, err.message);
+      showToast(err.message);
     } finally {
       publishBtn.disabled = false;
       publishBtn.textContent = editingIdInput.value ? 'Save Changes' : 'Publish Story';

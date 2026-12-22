@@ -77,7 +77,11 @@ window.Meridian = (() => {
       data = null;
     }
     if (!res.ok) {
-      const err = new Error(data?.error || `Request failed (${res.status})`);
+      let msg = data?.error || `Request failed (${res.status})`;
+      if (res.status === 413 && !data?.error) {
+        msg = 'File is too large for upload (max 4 MB). Please choose a smaller photo.';
+      }
+      const err = new Error(msg);
       err.status = res.status;
       err.data = data;
       throw err;

@@ -13,6 +13,16 @@ const DATA_DIR = process.env.DATA_DIR
 const DB_PATH = path.join(DATA_DIR, 'news.db');
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
+function getSessionSecret() {
+  const raw = [
+    process.env.SESSION_SECRET || 'meridian-default-secret',
+    process.env.ADMIN_USERNAME || 'admin',
+    process.env.ADMIN_PASSWORD || 'admin123',
+    process.env.BLOB_READ_WRITE_TOKEN || 'local'
+  ].join('|');
+  return crypto.createHash('sha256').update(raw).digest();
+}
+
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
 const db = new DatabaseSync(DB_PATH);
@@ -249,48 +259,114 @@ function seedDefaults() {
 initSchema();
 seedDefaults();
 
-function cleanupExpiredSessions() {
-  db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(Date.now());
-}
-
-function createSession(adminId) {
-  cleanupExpiredSessions();
-  const token = crypto.randomBytes(32).toString('hex');
-  const expiresAt = Date.now() + SESSION_TTL_MS;
-  db.prepare('INSERT INTO sessions (token, admin_id, expires_at) VALUES (?, ?, ?)').run(
-    token,
-    adminId,
-    expiresAt
-  );
-  return { token, expiresAt };
+function createSession(admin) {
+  const adminObj = typeof admin === 'object' ? admin : { id: admin, username: 'admin', display_name: 'Chief Editor' };
+  const payload = {
+    id: adminObj.id,
+    username: adminObj.username,
+    display_name: adminObj.display_name || 'Chief Editor',
+    exp: Date.now() + SESSION_TTL_MS
+  };
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', getSessionSecret()).update(encoded).digest('base64url');
+  return { token: `${encoded}.${sig}`, expiresAt: payload.exp };
 }
 
 function getSessionAdmin(token) {
-  if (!token) return null;
-  const row = db
-    .prepare(
-      `SELECT a.id, a.username, a.display_name, s.expires_at
-       FROM sessions s
-       JOIN admins a ON a.id = s.admin_id
-       WHERE s.token = ?`
-    )
-    .get(token);
+  if (!token || typeof token !== 'string') return null;
+  const dotIdx = token.indexOf('.');
+  if (dotIdx === -1) return null;
+  const encoded = token.slice(0, dotIdx);
+  const sig = token.slice(dotIdx + 1);
+  if (!encoded || !sig) return null;
 
-  if (!row) return null;
-  if (row.expires_at <= Date.now()) {
-    db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+  const expectedSig = crypto.createHmac('sha256', getSessionSecret()).update(encoded).digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
     return null;
   }
+
+  try {
+    const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
+    if (!payload || !payload.exp || payload.exp <= Date.now()) return null;
+    return {
+      id: payload.id,
+      username: payload.username,
+      display_name: payload.display_name || 'Chief Editor'
+    };
+  } catch {
+    return null;
+  }
+}
+
+function deleteSession() {
+  // Stateless HMAC sessions are cleared on the client via Max-Age=0 cookie
+}
+
+function exportPublicState() {
+  const articles = db.prepare('SELECT * FROM articles ORDER BY id ASC').all();
+  const comments = db.prepare('SELECT * FROM comments ORDER BY id ASC').all();
   return {
-    id: row.id,
-    username: row.username,
-    display_name: row.display_name
+    version: 1,
+    updatedAt: Date.now(),
+    articles,
+    comments
   };
 }
 
-function deleteSession(token) {
-  if (!token) return;
-  db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+function importPublicState(state) {
+  if (!state || !Array.isArray(state.articles) || !Array.isArray(state.comments)) return;
+  db.exec('BEGIN IMMEDIATE;');
+  try {
+    db.exec('DELETE FROM comments; DELETE FROM articles;');
+    const insertArticle = db.prepare(`
+      INSERT INTO articles (
+        id, title, slug, category, summary, content, author,
+        image_url, image_caption, is_featured, is_breaking, views, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const a of state.articles) {
+      insertArticle.run(
+        a.id,
+        a.title,
+        a.slug,
+        a.category,
+        a.summary,
+        a.content,
+        a.author,
+        a.image_url || '',
+        a.image_caption || '',
+        a.is_featured ? 1 : 0,
+        a.is_breaking ? 1 : 0,
+        Number(a.views) || 0,
+        a.created_at,
+        a.updated_at
+      );
+    }
+
+    const insertComment = db.prepare(`
+      INSERT INTO comments (id, article_id, reader_name, body, created_at)
+      VALUES (?, ?, ?, ?, ?)
+    `);
+    for (const c of state.comments) {
+      insertComment.run(c.id, c.article_id, c.reader_name, c.body, c.created_at);
+    }
+
+    const maxArtId = state.articles.reduce((m, a) => Math.max(m, Number(a.id) || 0), 0);
+    const maxComId = state.comments.reduce((m, c) => Math.max(m, Number(c.id) || 0), 0);
+    db.prepare("DELETE FROM sqlite_sequence WHERE name IN ('articles', 'comments')").run();
+    if (maxArtId > 0) {
+      db.prepare("INSERT INTO sqlite_sequence (name, seq) VALUES ('articles', ?)").run(maxArtId);
+    }
+    if (maxComId > 0) {
+      db.prepare("INSERT INTO sqlite_sequence (name, seq) VALUES ('comments', ?)").run(maxComId);
+    }
+    db.exec('COMMIT;');
+  } catch (err) {
+    db.exec('ROLLBACK;');
+    throw err;
+  }
 }
 
 function authenticateAdmin(username, password) {
@@ -315,5 +391,7 @@ module.exports = {
   createSession,
   getSessionAdmin,
   deleteSession,
-  authenticateAdmin
+  authenticateAdmin,
+  exportPublicState,
+  importPublicState
 };

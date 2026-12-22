@@ -14,8 +14,54 @@ const {
   createSession,
   getSessionAdmin,
   deleteSession,
-  authenticateAdmin
+  authenticateAdmin,
+  exportPublicState,
+  importPublicState
 } = require('./db');
+
+const STATE_BLOB_PATH = 'state/meridian-data.json';
+
+async function readStreamToText(stream) {
+  const reader = stream.getReader();
+  const chunks = [];
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+async function syncToBlob() {
+  if (!process.env.BLOB_READ_WRITE_TOKEN) return;
+  const { put } = await import('@vercel/blob');
+  const payload = JSON.stringify(exportPublicState());
+  await put(STATE_BLOB_PATH, payload, {
+    access: 'public',
+    allowOverwrite: true,
+    addRandomSuffix: false,
+    cacheControlMaxAge: 0,
+    contentType: 'application/json'
+  });
+}
+
+async function syncFromBlob() {
+  if (!process.env.BLOB_READ_WRITE_TOKEN) return;
+  try {
+    const { get } = await import('@vercel/blob');
+    const result = await get(STATE_BLOB_PATH, { access: 'public', useCache: false });
+    if (!result || result.statusCode !== 200 || !result.stream) {
+      await syncToBlob();
+      return;
+    }
+    const text = await readStreamToText(result.stream);
+    if (!text) return;
+    const parsed = JSON.parse(text);
+    importPublicState(parsed);
+  } catch (err) {
+    console.error('Blob state sync error:', err.message);
+  }
+}
 
 const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -317,20 +363,20 @@ function normalizeArticlePayload(body) {
   const isFeatured = body.is_featured ? 1 : 0;
   const isBreaking = body.is_breaking ? 1 : 0;
 
-  if (!title || title.length < 3) {
-    return { error: 'Headline title must be at least 3 characters long.' };
+  if (!title || title.length < 2) {
+    return { error: 'Headline title must be at least 2 characters long.' };
   }
   if (title.length > 180) {
     return { error: 'Headline title must be 180 characters or fewer.' };
   }
-  if (!summary || summary.length < 10) {
-    return { error: 'Summary must be at least 10 characters long.' };
+  if (!summary || summary.length < 5) {
+    return { error: 'Summary must be at least 5 characters long.' };
   }
   if (summary.length > 500) {
     return { error: 'Summary must be 500 characters or fewer.' };
   }
-  if (!content || content.length < 20) {
-    return { error: 'Article content must be at least 20 characters long.' };
+  if (!content || content.length < 10) {
+    return { error: 'Article content must be at least 10 characters long.' };
   }
   const safeCategory = ALLOWED_CATEGORIES.includes(category) ? category : 'World';
   return {
@@ -346,9 +392,13 @@ function normalizeArticlePayload(body) {
   };
 }
 
-function handleApi(req, res, urlObj) {
+async function handleApi(req, res, urlObj) {
   const method = req.method;
   const pathname = urlObj.pathname;
+
+  if (!pathname.startsWith('/api/auth/') && pathname !== '/api/upload') {
+    await syncFromBlob();
+  }
 
   // --- Auth endpoints ---
   if (method === 'GET' && pathname === '/api/auth/me') {
@@ -371,7 +421,7 @@ function handleApi(req, res, urlObj) {
       if (!admin) {
         return sendJson(res, 401, { error: 'Invalid admin username or password.' });
       }
-      const { token } = createSession(admin.id);
+      const { token } = createSession(admin);
       const maxAge = Math.floor(SESSION_TTL_MS / 1000);
       return sendJson(
         res,
@@ -502,6 +552,7 @@ function handleApi(req, res, urlObj) {
       const comment = db
         .prepare('SELECT id, article_id, reader_name, body, created_at FROM comments WHERE id = ?')
         .get(Number(result.lastInsertRowid));
+      await syncToBlob();
 
       return sendJson(res, 201, { comment });
     })();
@@ -597,6 +648,7 @@ function handleApi(req, res, urlObj) {
       const article = db
         .prepare('SELECT * FROM articles WHERE id = ?')
         .get(Number(result.lastInsertRowid));
+      await syncToBlob();
       return sendJson(res, 201, { article });
     })();
   }
@@ -643,6 +695,7 @@ function handleApi(req, res, urlObj) {
       }
 
       const article = db.prepare('SELECT * FROM articles WHERE id = ?').get(id);
+      await syncToBlob();
       return sendJson(res, 200, { article });
     })();
   }
@@ -658,7 +711,7 @@ function handleApi(req, res, urlObj) {
     }
     db.prepare('DELETE FROM articles WHERE id = ?').run(id);
     maybeDeleteLocalUpload(existing.image_url);
-    return sendJson(res, 200, { ok: true });
+    return syncToBlob().then(() => sendJson(res, 200, { ok: true }));
   }
 
   // --- Admin-only stats ---
@@ -702,7 +755,7 @@ function handleApi(req, res, urlObj) {
     if (info.changes === 0) {
       return sendJson(res, 404, { error: 'Comment not found.' });
     }
-    return sendJson(res, 200, { ok: true });
+    return syncToBlob().then(() => sendJson(res, 200, { ok: true }));
   }
 
   // --- Admin-only password change ---
