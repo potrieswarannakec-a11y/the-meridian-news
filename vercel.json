@@ -2,7 +2,6 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "outputDirectory": "public",
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api/index.js" },
     { "source": "/article/:id", "destination": "/article.html" },
     { "source": "/article", "destination": "/article.html" },
     { "source": "/login", "destination": "/login.html" },
