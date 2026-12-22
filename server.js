@@ -19,7 +19,10 @@ const {
 
 const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const UPLOADS_DIR = path.join(__dirname, 'uploads');
+const BUNDLED_UPLOADS_DIR = path.join(__dirname, 'uploads');
+const UPLOADS_DIR = process.env.UPLOADS_DIR
+  ? path.resolve(process.env.UPLOADS_DIR)
+  : BUNDLED_UPLOADS_DIR;
 const COOKIE_NAME = 'meridian_session';
 const MAX_JSON_BYTES = 1024 * 1024; // 1 MB
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
@@ -35,6 +38,16 @@ const ALLOWED_CATEGORIES = [
 ];
 
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+if (UPLOADS_DIR !== BUNDLED_UPLOADS_DIR && fs.existsSync(BUNDLED_UPLOADS_DIR)) {
+  for (const file of fs.readdirSync(BUNDLED_UPLOADS_DIR)) {
+    if (file.startsWith('sample-')) {
+      const dest = path.join(UPLOADS_DIR, file);
+      if (!fs.existsSync(dest)) {
+        fs.copyFileSync(path.join(BUNDLED_UPLOADS_DIR, file), dest);
+      }
+    }
+  }
+}
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
