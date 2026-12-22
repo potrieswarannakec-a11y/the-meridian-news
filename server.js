@@ -19,44 +19,50 @@ const {
   importPublicState
 } = require('./db');
 
-const STATE_BLOB_PATH = 'state/meridian-data.json';
-
-async function readStreamToText(stream) {
-  const reader = stream.getReader();
-  const chunks = [];
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(Buffer.from(value));
-  }
-  return Buffer.concat(chunks).toString('utf8');
-}
+const STATE_BLOB_PREFIX = 'state/meridian-';
+let lastStateTimestamp = 0;
 
 async function syncToBlob() {
   if (!process.env.BLOB_READ_WRITE_TOKEN) return;
-  const { put } = await import('@vercel/blob');
-  const payload = JSON.stringify(exportPublicState());
-  await put(STATE_BLOB_PATH, payload, {
+  const { put, list, del } = await import('@vercel/blob');
+  const state = exportPublicState();
+  lastStateTimestamp = state.updatedAt;
+  const key = `${STATE_BLOB_PREFIX}${state.updatedAt}.json`;
+  const created = await put(key, JSON.stringify(state), {
     access: 'public',
-    allowOverwrite: true,
-    addRandomSuffix: false,
-    cacheControlMaxAge: 0,
+    addRandomSuffix: true,
     contentType: 'application/json'
   });
+
+  // Clean up older state snapshots in the background
+  list({ prefix: STATE_BLOB_PREFIX })
+    .then(({ blobs }) => {
+      const oldUrls = blobs
+        .filter((b) => b.url !== created.url)
+        .map((b) => b.url);
+      if (oldUrls.length > 0) return del(oldUrls);
+    })
+    .catch(() => {});
 }
 
 async function syncFromBlob() {
   if (!process.env.BLOB_READ_WRITE_TOKEN) return;
   try {
-    const { get } = await import('@vercel/blob');
-    const result = await get(STATE_BLOB_PATH, { access: 'public', useCache: false });
-    if (!result || result.statusCode !== 200 || !result.stream) {
+    const { list } = await import('@vercel/blob');
+    const { blobs } = await list({ prefix: STATE_BLOB_PREFIX });
+    if (!blobs || blobs.length === 0) {
       await syncToBlob();
       return;
     }
-    const text = await readStreamToText(result.stream);
-    if (!text) return;
-    const parsed = JSON.parse(text);
+    blobs.sort((a, b) => new Date(b.uploadedAt).getTime() - new Date(a.uploadedAt).getTime());
+    const latest = blobs[0];
+    const res = await fetch(latest.url, { cache: 'no-store' });
+    if (!res.ok) return;
+    const parsed = await res.json();
+    if (!parsed || (parsed.updatedAt && parsed.updatedAt < lastStateTimestamp)) {
+      return;
+    }
+    if (parsed.updatedAt) lastStateTimestamp = parsed.updatedAt;
     importPublicState(parsed);
   } catch (err) {
     console.error('Blob state sync error:', err.message);
