@@ -22,6 +22,8 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 const BUNDLED_UPLOADS_DIR = path.join(__dirname, 'uploads');
 const UPLOADS_DIR = process.env.UPLOADS_DIR
   ? path.resolve(process.env.UPLOADS_DIR)
+  : process.env.VERCEL
+  ? path.join('/tmp', 'meridian-uploads')
   : BUNDLED_UPLOADS_DIR;
 const COOKIE_NAME = 'meridian_session';
 const MAX_JSON_BYTES = 1024 * 1024; // 1 MB
@@ -280,7 +282,17 @@ function sanitizeImageUrl(rawUrl) {
 }
 
 function maybeDeleteLocalUpload(imageUrl) {
-  if (!imageUrl || !imageUrl.startsWith('/uploads/')) return;
+  if (!imageUrl) return;
+  if (
+    process.env.BLOB_READ_WRITE_TOKEN &&
+    /^https:\/\/[^/]*\.blob\.vercel-storage\.com\//i.test(imageUrl)
+  ) {
+    import('@vercel/blob')
+      .then(({ del }) => del(imageUrl))
+      .catch(() => {});
+    return;
+  }
+  if (!imageUrl.startsWith('/uploads/')) return;
   const filename = path.basename(imageUrl);
   // Keep bundled sample images safe
   if (filename.startsWith('sample-')) return;
@@ -529,6 +541,20 @@ function handleApi(req, res, urlObj) {
       }
 
       const filename = `${crypto.randomUUID()}${ext}`;
+      if (process.env.BLOB_READ_WRITE_TOKEN) {
+        const mimeByExt = {
+          '.png': 'image/png',
+          '.jpg': 'image/jpeg',
+          '.gif': 'image/gif',
+          '.webp': 'image/webp'
+        };
+        const { put } = await import('@vercel/blob');
+        const blob = await put(`news/${filename}`, fileBuf, {
+          access: 'public',
+          contentType: mimeByExt[ext] || 'application/octet-stream'
+        });
+        return sendJson(res, 201, { url: blob.url, filename });
+      }
       const targetPath = path.join(UPLOADS_DIR, filename);
       fs.writeFileSync(targetPath, fileBuf);
       return sendJson(res, 201, { url: `/uploads/${filename}`, filename });
@@ -705,7 +731,7 @@ function handleApi(req, res, urlObj) {
   return sendJson(res, 404, { error: 'API endpoint not found.' });
 }
 
-const server = http.createServer(async (req, res) => {
+async function handleRequest(req, res) {
   try {
     const host = req.headers.host || `localhost:${PORT}`;
     const urlObj = new URL(req.url || '/', `http://${host}`);
@@ -777,7 +803,9 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, status, { error: status >= 500 ? 'Internal server error.' : err.message });
     }
   }
-});
+}
+
+const server = http.createServer(handleRequest);
 
 if (require.main === module) {
   server.listen(PORT, () => {
@@ -788,4 +816,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { server };
+module.exports = { server, handleRequest };
